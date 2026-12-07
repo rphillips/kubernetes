@@ -164,3 +164,41 @@ func TestKeyGeneratorFunc(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyMatches(t *testing.T) {
+	algorithms := []*kubeletconfig.CertificateKeyAlgorithmType{
+		nil,
+		ptr.To(kubeletconfig.CertificateKeyAlgorithmECDSAP256),
+		ptr.To(kubeletconfig.CertificateKeyAlgorithmECDSAP384),
+		ptr.To(kubeletconfig.CertificateKeyAlgorithmRSA2048),
+		ptr.To(kubeletconfig.CertificateKeyAlgorithmMLDSA44),
+		ptr.To(kubeletconfig.CertificateKeyAlgorithmMLDSA87),
+	}
+	name := func(a *kubeletconfig.CertificateKeyAlgorithmType) string {
+		if a == nil {
+			return "default"
+		}
+		return string(*a)
+	}
+	// nil and ECDSA-P384 generate the same key, so they match each other.
+	same := func(a, b *kubeletconfig.CertificateKeyAlgorithmType) bool {
+		norm := func(x *kubeletconfig.CertificateKeyAlgorithmType) kubeletconfig.CertificateKeyAlgorithmType {
+			if x == nil {
+				return kubeletconfig.CertificateKeyAlgorithmECDSAP384
+			}
+			return *x
+		}
+		return norm(a) == norm(b)
+	}
+	for _, gen := range algorithms {
+		key, err := KeyGeneratorFunc(gen)()
+		if err != nil {
+			t.Fatalf("KeyGeneratorFunc(%s): %v", name(gen), err)
+		}
+		for _, want := range algorithms {
+			if got := KeyMatches(key, want); got != same(gen, want) {
+				t.Errorf("KeyMatches(%s key, %s) = %v, want %v", name(gen), name(want), got, !got)
+			}
+		}
+	}
+}

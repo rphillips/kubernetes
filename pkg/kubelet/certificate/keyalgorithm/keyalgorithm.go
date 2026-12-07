@@ -59,6 +59,44 @@ func KeyGeneratorFunc(algorithm *kubeletconfig.CertificateKeyAlgorithmType) func
 	}
 }
 
+// KeyMatches reports whether key is of the type and size that algorithm
+// generates. A nil algorithm means the default, ECDSA P-384.
+func KeyMatches(key crypto.PrivateKey, algorithm *kubeletconfig.CertificateKeyAlgorithmType) bool {
+	var algo kubeletconfig.CertificateKeyAlgorithmType
+	if algorithm != nil {
+		algo = *algorithm
+	}
+	switch k := key.(type) {
+	case *ecdsa.PrivateKey:
+		switch algo {
+		case kubeletconfig.CertificateKeyAlgorithmECDSAP256:
+			return k.Curve == elliptic.P256()
+		case "", kubeletconfig.CertificateKeyAlgorithmECDSAP384:
+			return k.Curve == elliptic.P384()
+		}
+	case *rsa.PrivateKey:
+		switch algo {
+		case kubeletconfig.CertificateKeyAlgorithmRSA2048:
+			return k.N.BitLen() == 2048
+		case kubeletconfig.CertificateKeyAlgorithmRSA3072:
+			return k.N.BitLen() == 3072
+		case kubeletconfig.CertificateKeyAlgorithmRSA4096:
+			return k.N.BitLen() == 4096
+		}
+	case *mldsa.PrivateKey:
+		params := k.PublicKey().Parameters()
+		switch algo {
+		case kubeletconfig.CertificateKeyAlgorithmMLDSA44:
+			return params == mldsa.MLDSA44()
+		case kubeletconfig.CertificateKeyAlgorithmMLDSA65:
+			return params == mldsa.MLDSA65()
+		case kubeletconfig.CertificateKeyAlgorithmMLDSA87:
+			return params == mldsa.MLDSA87()
+		}
+	}
+	return false
+}
+
 // IsMLDSA reports whether algorithm is an ML-DSA variant. TLS only defines the
 // ML-DSA signature schemes for TLS 1.3.
 func IsMLDSA(algorithm *kubeletconfig.CertificateKeyAlgorithmType) bool {

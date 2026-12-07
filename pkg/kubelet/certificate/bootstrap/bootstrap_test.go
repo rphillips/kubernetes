@@ -17,6 +17,10 @@ limitations under the License.
 package bootstrap
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"os"
@@ -39,6 +43,8 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/certificate"
 	"k8s.io/client-go/util/keyutil"
+	kubeletconfig "k8s.io/kubernetes/pkg/kubelet/apis/config"
+	"k8s.io/utils/ptr"
 )
 
 func copyFile(src, dst string) (err error) {
@@ -478,4 +484,68 @@ func (c fakeClient) generateCSR() runtime.Object {
 		},
 	}
 	return &csr
+}
+
+func TestLoadOrGenerateKeyFile(t *testing.T) {
+	p256 := ptr.To(kubeletconfig.CertificateKeyAlgorithmECDSAP256)
+	writeKey := func(t *testing.T, path string, curve elliptic.Curve) []byte {
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := keyutil.MarshalPrivateKeyToPEM(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := keyutil.WriteKey(path, data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	tests := []struct {
+		name      string
+		cached    elliptic.Curve // nil: no cache file
+		algorithm *kubeletconfig.CertificateKeyAlgorithmType
+		wantCurve elliptic.Curve
+		wantReuse bool
+	}{
+		{name: "no cache, default", algorithm: nil, wantCurve: elliptic.P384()},
+		{name: "no cache, explicit P-256", algorithm: p256, wantCurve: elliptic.P256()},
+		{name: "cached P-256 reused for P-256", cached: elliptic.P256(), algorithm: p256, wantCurve: elliptic.P256(), wantReuse: true},
+		{name: "cached P-256 replaced for default", cached: elliptic.P256(), algorithm: nil, wantCurve: elliptic.P384()},
+		{name: "cached P-384 replaced for P-256", cached: elliptic.P384(), algorithm: p256, wantCurve: elliptic.P256()},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tmpPrivateKeyFile)
+			var cached []byte
+			if tc.cached != nil {
+				cached = writeKey(t, path, tc.cached)
+			}
+
+			data, err := loadOrGenerateKeyFile(path, tc.algorithm)
+			if err != nil {
+				t.Fatalf("loadOrGenerateKeyFile() error: %v", err)
+			}
+			if reused := bytes.Equal(data, cached); reused != tc.wantReuse {
+				t.Errorf("reused cached key = %v, want %v", reused, tc.wantReuse)
+			}
+			key, err := keyutil.ParsePrivateKeyPEM(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ecKey, ok := key.(*ecdsa.PrivateKey)
+			if !ok || ecKey.Curve != tc.wantCurve {
+				t.Errorf("key = %T, want ECDSA %s", key, tc.wantCurve.Params().Name)
+			}
+			onDisk, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(onDisk, data) {
+				t.Error("returned key was not written to the cache file")
+			}
+		})
+	}
 }
