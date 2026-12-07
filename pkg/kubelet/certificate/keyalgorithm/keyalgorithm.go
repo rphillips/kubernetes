@@ -29,7 +29,7 @@ import (
 )
 
 // KeyGeneratorFunc returns a GenerateKey function for the specified algorithm.
-// If algorithm is nil, defaults to ECDSA P-256.
+// If algorithm is nil, defaults to ECDSA P-384.
 func KeyGeneratorFunc(algorithm *kubeletconfig.CertificateKeyAlgorithmType) func() (crypto.Signer, error) {
 	return func() (crypto.Signer, error) {
 		var algo kubeletconfig.CertificateKeyAlgorithmType
@@ -37,9 +37,9 @@ func KeyGeneratorFunc(algorithm *kubeletconfig.CertificateKeyAlgorithmType) func
 			algo = *algorithm
 		}
 		switch algo {
-		case "", kubeletconfig.CertificateKeyAlgorithmECDSAP256:
+		case kubeletconfig.CertificateKeyAlgorithmECDSAP256:
 			return ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
-		case kubeletconfig.CertificateKeyAlgorithmECDSAP384:
+		case "", kubeletconfig.CertificateKeyAlgorithmECDSAP384:
 			return ecdsa.GenerateKey(elliptic.P384(), cryptorand.Reader)
 		case kubeletconfig.CertificateKeyAlgorithmRSA2048:
 			return rsa.GenerateKey(cryptorand.Reader, 2048)

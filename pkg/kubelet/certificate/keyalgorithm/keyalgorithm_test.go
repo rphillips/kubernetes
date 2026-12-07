@@ -36,13 +36,13 @@ func TestKeyGeneratorFunc(t *testing.T) {
 		wantErr   bool
 	}{
 		{
-			name:      "nil defaults to ECDSA P-256",
+			name:      "nil defaults to ECDSA P-384",
 			algorithm: nil,
 			wantType:  "*ecdsa.PrivateKey",
 			validate: func(t *testing.T, key interface{}) {
 				k := key.(*ecdsa.PrivateKey)
-				if k.Curve != elliptic.P256() {
-					t.Errorf("expected P-256 curve, got %s", k.Curve.Params().Name)
+				if k.Curve != elliptic.P384() {
+					t.Errorf("expected P-384 curve, got %s", k.Curve.Params().Name)
 				}
 			},
 		},

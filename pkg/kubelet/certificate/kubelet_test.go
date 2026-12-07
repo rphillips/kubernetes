@@ -439,21 +439,25 @@ func TestKeyAlgorithmCSRAndPersistence(t *testing.T) {
 		name      string
 		algorithm *kubeletconfig.CertificateKeyAlgorithmType
 		wantType  string
+		wantCurve elliptic.Curve
 	}{
 		{
-			name:      "nil defaults to ECDSA P-256",
+			name:      "nil defaults to ECDSA P-384",
 			algorithm: nil,
 			wantType:  "*ecdsa.PrivateKey",
+			wantCurve: elliptic.P384(),
 		},
 		{
 			name:      "ECDSA-P256",
 			algorithm: ptr.To(kubeletconfig.CertificateKeyAlgorithmECDSAP256),
 			wantType:  "*ecdsa.PrivateKey",
+			wantCurve: elliptic.P256(),
 		},
 		{
 			name:      "ECDSA-P384",
 			algorithm: ptr.To(kubeletconfig.CertificateKeyAlgorithmECDSAP384),
 			wantType:  "*ecdsa.PrivateKey",
+			wantCurve: elliptic.P384(),
 		},
 		{
 			name:      "RSA-2048",
@@ -504,8 +508,11 @@ func TestKeyAlgorithmCSRAndPersistence(t *testing.T) {
 			}
 			switch tc.wantType {
 			case "*ecdsa.PrivateKey":
-				if _, ok := cr.PublicKey.(*ecdsa.PublicKey); !ok {
+				pub, ok := cr.PublicKey.(*ecdsa.PublicKey)
+				if !ok {
 					t.Errorf("expected ECDSA public key in CSR, got %T", cr.PublicKey)
+				} else if pub.Curve != tc.wantCurve {
+					t.Errorf("CSR key curve = %s, want %s", pub.Curve.Params().Name, tc.wantCurve.Params().Name)
 				}
 			case "*rsa.PrivateKey":
 				if _, ok := cr.PublicKey.(*rsa.PublicKey); !ok {
@@ -570,6 +577,49 @@ func TestClientCertificateManagerMLDSA(t *testing.T) {
 
 	csrPEM := capturedCSR()
 	verifyCSRPublicKeyType[*mldsa.PublicKey](t, csrPEM, "ML-DSA")
+	verifyCertReloaded(t, m, certDir, csrPEM)
+}
+
+func TestClientCertificateManagerDefaultKeyAlgorithm(t *testing.T) {
+	certDir := t.TempDir()
+	_, _, s, capturedCSR := setupTestCSRServer(t)
+	defer s.Close()
+
+	m, err := NewKubeletClientCertificateManager(
+		ktesting.Init(t).Logger(),
+		certDir,
+		types.NodeName("test-node"),
+		nil, nil, "", "",
+		func(current *tls.Certificate) (clientset.Interface, error) {
+			return clientset.NewForConfig(&restclient.Config{
+				Host:          s.URL,
+				ContentConfig: restclient.ContentConfig{ContentType: runtime.ContentTypeJSON},
+			})
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := m.(rotater).RotateCerts()
+	if !ok || err != nil {
+		t.Fatalf("RotateCerts failed: ok=%v, err=%v", ok, err)
+	}
+
+	csrPEM := capturedCSR()
+	verifyCSRPublicKeyType[*ecdsa.PublicKey](t, csrPEM, "ECDSA")
+	block, _ := pem.Decode(csrPEM)
+	cr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if curve := cr.PublicKey.(*ecdsa.PublicKey).Curve; curve != elliptic.P384() {
+		t.Errorf("CSR key curve = %s, want P-384", curve.Params().Name)
+	}
+	if cr.SignatureAlgorithm != x509.ECDSAWithSHA384 {
+		t.Errorf("CSR signature algorithm = %s, want %s", cr.SignatureAlgorithm, x509.ECDSAWithSHA384)
+	}
 	verifyCertReloaded(t, m, certDir, csrPEM)
 }
 
